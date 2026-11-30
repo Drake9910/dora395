@@ -5,10 +5,25 @@
   const clockEl = document.getElementById("hp-clock");
   const greetingEl = document.getElementById("greeting-text");
   const moodButtons = document.querySelectorAll(".mood-btn");
-  const avatarFrame = document.getElementById("avatar-frame");
-  const avatarTrigger = document.getElementById("avatar-trigger");
-  const reactionLayer = document.getElementById("reaction-layer");
   const toastEl = document.getElementById("toast");
+
+  const runway = document.getElementById("scroll-runway");
+  const folioScene = document.getElementById("folio-scene");
+  const folioBook = document.getElementById("folio-book");
+  const coverTrigger = document.getElementById("cover-trigger");
+  const foldCloseBtn = document.getElementById("fold-close-btn");
+  const infoSheet = document.getElementById("info-sheet");
+  const stageCue = document.getElementById("stage-cue");
+  const coverSubtitle = document.getElementById("cover-subtitle");
+  const coverCta = document.getElementById("cover-cta");
+  const scrollHintText = document.getElementById("scroll-hint-text");
+
+  const railSteps = document.querySelectorAll(".rail-step");
+  const railFill1 = document.getElementById("rail-fill");
+  const railFill2 = document.getElementById("rail-fill-2");
+
+  const polaroidTrigger = document.getElementById("polaroid-trigger");
+  const reactionLayer = document.getElementById("reaction-layer");
 
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -52,7 +67,166 @@
   setInterval(updateHaiPhongClock, 15000);
 
   /* ------------------------------------------------------------------------
-     2. Mood Switcher (Đêm mưa / Hoàng hôn / Khuya tĩnh)
+     2. Scroll-Driven Open -> Read -> Close ("Mở và Úp lại") + Click Paper Flip
+     ------------------------------------------------------------------------ */
+  // Scroll curve:
+  //   progress 0.00 -> 0.36 : Smoothly opens (flip 0 -> 1)
+  //   progress 0.36 -> 0.64 : Open plateau (flip = 1, comfortable reading & clicking)
+  //   progress 0.64 -> 1.00 : Smoothly folds/closes back shut ("úp lại", flip 1 -> 0)
+  function easeInOutCubic(t) {
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  function clamp01(v) {
+    return Math.max(0, Math.min(1, v));
+  }
+
+  function computeTargetFlipFromScroll(p) {
+    if (p <= 0.36) {
+      return easeInOutCubic(clamp01(p / 0.36));
+    }
+    if (p <= 0.64) {
+      return 1;
+    }
+    return 1 - easeInOutCubic(clamp01((p - 0.64) / 0.36));
+  }
+
+  function getScrollProgress() {
+    if (!runway) return 0;
+    const maxScroll = Math.max(1, runway.offsetHeight - window.innerHeight);
+    return clamp01(window.scrollY / maxScroll);
+  }
+
+  function scrollToProgress(targetProgress) {
+    if (!runway) return;
+    const maxScroll = Math.max(1, runway.offsetHeight - window.innerHeight);
+    const targetY = Math.round(maxScroll * targetProgress);
+    window.scrollTo({
+      top: targetY,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+  }
+
+  let currentFlip = 0;
+  let targetFlip = 0;
+  let lastState = "cover";
+
+  function updateUIForState(progress, flip) {
+    let state = "cover";
+    if (flip > 0.62) {
+      state = "open";
+    } else if (progress > 0.72) {
+      state = "closed";
+    }
+
+    if (folioScene) folioScene.setAttribute("data-state", state);
+
+    // Accessibility state for hidden info sheet
+    const isOpen = flip > 0.55;
+    if (coverTrigger) coverTrigger.setAttribute("aria-expanded", String(isOpen));
+    if (infoSheet) infoSheet.setAttribute("aria-hidden", String(!isOpen));
+
+    // Update subtle cues when state transitions
+    if (state !== lastState) {
+      lastState = state;
+      railSteps.forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.jump === state);
+      });
+
+      if (state === "cover") {
+        if (stageCue) stageCue.textContent = "Chạm vào bìa để lật giấy hoặc cuộn xuống để mở";
+        if (coverSubtitle) coverSubtitle.textContent = "Bấm để lật mở trang thông tin";
+        if (coverCta) coverCta.querySelector("span").textContent = "Lật mở";
+        if (scrollHintText) scrollHintText.textContent = "Cuộn xuống để lật mở";
+      } else if (state === "open") {
+        if (stageCue) stageCue.textContent = "Đã lật mở trang giới thiệu — cuộn tiếp xuống để úp lại";
+        if (scrollHintText) scrollHintText.textContent = "Cuộn tiếp để úp sổ lại";
+      } else {
+        if (stageCue) stageCue.textContent = "Trang sổ đã úp lại — chạm bìa hoặc cuộn lên để mở lại";
+        if (coverSubtitle) coverSubtitle.textContent = "Đã úp gọn gàng, bấm để mở lại";
+        if (coverCta) coverCta.querySelector("span").textContent = "Mở lại";
+        if (scrollHintText) scrollHintText.textContent = "Cuộn lên để lật mở lại";
+      }
+    }
+
+    // Side progress rail fills
+    if (railFill1) {
+      railFill1.style.height = `${clamp01(progress / 0.5) * 100}%`;
+    }
+    if (railFill2) {
+      railFill2.style.height = `${clamp01((progress - 0.5) / 0.5) * 100}%`;
+    }
+  }
+
+  function renderFolioLoop() {
+    const progress = getScrollProgress();
+    targetFlip = computeTargetFlipFromScroll(progress);
+
+    // Smooth spring-like interpolation for silky paper physics
+    const smoothing = prefersReducedMotion ? 1 : 0.14;
+    currentFlip += (targetFlip - currentFlip) * smoothing;
+    if (Math.abs(targetFlip - currentFlip) < 0.0008) {
+      currentFlip = targetFlip;
+    }
+
+    const curl = Math.sin(currentFlip * Math.PI);
+    root.style.setProperty("--flip", currentFlip.toFixed(4));
+    root.style.setProperty("--curl", curl.toFixed(4));
+
+    updateUIForState(progress, currentFlip);
+    requestAnimationFrame(renderFolioLoop);
+  }
+
+  requestAnimationFrame(renderFolioLoop);
+
+  // Subtle tactile 3D tilt when hovering around the closed/open book on desktop
+  if (folioBook && !prefersReducedMotion) {
+    window.addEventListener("pointermove", (e) => {
+      if (window.innerWidth <= 920) return;
+      const nx = e.clientX / window.innerWidth - 0.5;
+      const ny = e.clientY / window.innerHeight - 0.5;
+      root.style.setProperty("--tilt-y", `${(nx * 5.5).toFixed(2)}deg`);
+      root.style.setProperty("--tilt-x", `${(-ny * 4.5).toFixed(2)}deg`);
+    });
+  }
+
+  // Click Cover -> Flip open into reading plateau (with soft paper rustle)
+  function handleOpenFlip() {
+    playPaperRustle(true);
+    scrollToProgress(0.5);
+  }
+
+  function handleCloseFlip() {
+    playPaperRustle(false);
+    scrollToProgress(0);
+  }
+
+  if (coverTrigger) {
+    coverTrigger.addEventListener("click", handleOpenFlip);
+    coverTrigger.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        handleOpenFlip();
+      }
+    });
+  }
+
+  if (foldCloseBtn) {
+    foldCloseBtn.addEventListener("click", handleCloseFlip);
+  }
+
+  railSteps.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.jump;
+      playPaperRustle(target === "open");
+      if (target === "cover") scrollToProgress(0);
+      else if (target === "open") scrollToProgress(0.5);
+      else scrollToProgress(1);
+    });
+  });
+
+  /* ------------------------------------------------------------------------
+     3. Mood Switcher (Đêm mưa / Hoàng hôn / Khuya tĩnh)
      ------------------------------------------------------------------------ */
   let currentMood = localStorage.getItem("dora-mood") || "rain";
   if (!["rain", "dusk", "midnight"].includes(currentMood)) currentMood = "rain";
@@ -76,7 +250,7 @@
   });
 
   /* ------------------------------------------------------------------------
-     3. Toast Helper & Copy Buttons
+     4. Toast Helper & Copy Buttons
      ------------------------------------------------------------------------ */
   let toastTimer = null;
   function showToast(message) {
@@ -109,44 +283,40 @@
   });
 
   /* ------------------------------------------------------------------------
-     4. Tactile Avatar Pointer Tilt & Click Reaction
+     5. Polaroid Click Easter Egg on Left Inner Page
      ------------------------------------------------------------------------ */
   const reactions = ["hehe", "chill thôi ♫", "Hải Phòng", "dora395", "ổn áp nhé"];
   let reactionIdx = 0;
 
-  if (avatarFrame && !prefersReducedMotion) {
-    avatarFrame.addEventListener("pointermove", (e) => {
-      const rect = avatarFrame.getBoundingClientRect();
-      const x = (e.clientX - rect.left) / rect.width - 0.5;
-      const y = (e.clientY - rect.top) / rect.height - 0.5;
-      avatarFrame.style.transform = `perspective(700px) rotateY(${x * 6}deg) rotateX(${-y * 6}deg)`;
-    });
+  function triggerReaction(clientX, clientY) {
+    if (!reactionLayer) return;
+    const rect = reactionLayer.getBoundingClientRect();
+    const bubble = document.createElement("span");
+    bubble.className = "reaction-bubble";
+    bubble.textContent = reactions[reactionIdx % reactions.length];
+    reactionIdx += 1;
 
-    avatarFrame.addEventListener("pointerleave", () => {
-      avatarFrame.style.transform = "";
-    });
+    const x = clientX ? clientX - rect.left : rect.width * 0.5;
+    const y = clientY ? clientY - rect.top : rect.height * 0.45;
+    bubble.style.left = `${Math.max(46, Math.min(rect.width - 46, x))}px`;
+    bubble.style.top = `${Math.max(36, Math.min(rect.height - 36, y))}px`;
+
+    reactionLayer.appendChild(bubble);
+    bubble.addEventListener("animationend", () => bubble.remove());
   }
 
-  if (avatarTrigger && reactionLayer) {
-    avatarTrigger.addEventListener("click", (e) => {
-      const rect = reactionLayer.getBoundingClientRect();
-      const bubble = document.createElement("span");
-      bubble.className = "reaction-bubble";
-      bubble.textContent = reactions[reactionIdx % reactions.length];
-      reactionIdx += 1;
-
-      const x = e.clientX ? e.clientX - rect.left : rect.width * 0.5;
-      const y = e.clientY ? e.clientY - rect.top : rect.height * 0.45;
-      bubble.style.left = `${Math.max(54, Math.min(rect.width - 54, x))}px`;
-      bubble.style.top = `${Math.max(44, Math.min(rect.height - 44, y))}px`;
-
-      reactionLayer.appendChild(bubble);
-      bubble.addEventListener("animationend", () => bubble.remove());
+  if (polaroidTrigger) {
+    polaroidTrigger.addEventListener("click", (e) => triggerReaction(e.clientX, e.clientY));
+    polaroidTrigger.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        triggerReaction(0, 0);
+      }
     });
   }
 
   /* ------------------------------------------------------------------------
-     5. Ambient Canvas Engine (Soft Rain / Warm Fireflies / Quiet Stars)
+     6. Ambient Canvas Engine (Soft Rain / Warm Fireflies / Quiet Stars)
      ------------------------------------------------------------------------ */
   function createAmbientCanvas() {
     const canvas = document.getElementById("ambient-canvas");
@@ -175,7 +345,7 @@
             x: Math.random() * width,
             y: Math.random() * height,
             len: 14 + Math.random() * 20,
-            speed: 3.2 + Math.random() * 3.4,
+            speed: 3.1 + Math.random() * 3.3,
             opacity: 0.08 + Math.random() * 0.16,
           };
         }
@@ -248,13 +418,14 @@
   applyMood(currentMood);
 
   /* ------------------------------------------------------------------------
-     6. Synthesized Web Audio API Lo-fi Chill Player (Zero external MP3 deps)
-     Warm Rhodes-style chords + filtered soft rain texture
+     7. Synthesized Web Audio: Soft Paper-Turn Whisper + Lo-fi Chill Player
      ------------------------------------------------------------------------ */
   const lofiToggle = document.getElementById("lofi-toggle");
+  const deckPlayBtn = document.getElementById("deck-play-btn");
+  const lofiPillLabel = document.getElementById("lofi-pill-label");
+  const eqMini = document.getElementById("eq-mini");
   const lofiStatus = document.getElementById("lofi-status");
   const rainToggle = document.getElementById("rain-toggle");
-  const eqBars = document.getElementById("eq-bars");
 
   let audioCtx = null;
   let masterGain = null;
@@ -264,7 +435,6 @@
   let chordTimer = null;
   let chordIndex = 0;
 
-  // Warm lo-fi jazz chord progression: Fmaj7 -> Em7 -> Dm9 -> Cmaj7
   const chords = [
     [174.61, 220.0, 261.63, 329.63, 392.0],
     [164.81, 196.0, 246.94, 293.66, 392.0],
@@ -272,16 +442,17 @@
     [130.81, 196.0, 246.94, 329.63, 392.0],
   ];
 
-  function initAudio() {
-    if (audioCtx) return;
+  function ensureAudioContext() {
+    if (audioCtx) return audioCtx;
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
     audioCtx = new AudioContextClass();
 
     masterGain = audioCtx.createGain();
     masterGain.gain.value = 0.0001;
     masterGain.connect(audioCtx.destination);
 
-    // Gentle brown/pink-filtered rain loop
+    // Filtered soft rain bed
     const bufferSize = audioCtx.sampleRate * 3;
     const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
@@ -309,6 +480,47 @@
     rainFilter.connect(rainGain);
     rainGain.connect(masterGain);
     noiseSource.start();
+    return audioCtx;
+  }
+
+  // Soft synthesized paper-page turn sound on explicit click
+  function playPaperRustle(opening) {
+    try {
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+      if (ctx.state === "suspended") ctx.resume();
+
+      const now = ctx.currentTime;
+      const duration = 0.22;
+      const len = Math.floor(ctx.sampleRate * duration);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.sin((i / len) * Math.PI);
+        ch[i] = (Math.random() * 2 - 1) * env * 0.22;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(opening ? 900 : 1500, now);
+      filter.frequency.exponentialRampToValueAtTime(opening ? 1900 : 760, now + duration);
+      filter.Q.value = 1.2;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+    } catch {
+      // Ignore audio errors if blocked
+    }
   }
 
   function playWarmChord() {
@@ -327,7 +539,6 @@
       const osc = audioCtx.createOscillator();
       const noteGain = audioCtx.createGain();
       osc.type = i === 0 ? "sine" : "triangle";
-      // Subtle lo-fi detune for tape warmth
       osc.frequency.setValueAtTime(freq, now);
       osc.detune.setValueAtTime((Math.random() - 0.5) * 9, now);
 
@@ -345,10 +556,12 @@
     });
   }
 
-  function setPlayingState(playing) {
+  function syncAudioUI(playing) {
     isPlaying = playing;
     if (lofiToggle) lofiToggle.setAttribute("aria-pressed", String(playing));
-    if (eqBars) eqBars.classList.toggle("is-playing", playing);
+    if (deckPlayBtn) deckPlayBtn.setAttribute("aria-pressed", String(playing));
+    if (eqMini) eqMini.classList.toggle("is-playing", playing);
+    if (lofiPillLabel) lofiPillLabel.textContent = playing ? "Đang chill" : "Nhạc chill";
     if (lofiStatus) {
       lofiStatus.textContent = playing
         ? rainEnabled
@@ -358,30 +571,30 @@
     }
   }
 
-  if (lofiToggle) {
-    lofiToggle.addEventListener("click", async () => {
-      initAudio();
-      if (audioCtx.state === "suspended") {
-        await audioCtx.resume();
-      }
+  async function toggleLofiPlayback() {
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") await ctx.resume();
 
-      const now = audioCtx.currentTime;
-      if (!isPlaying) {
-        setPlayingState(true);
-        masterGain.gain.cancelScheduledValues(now);
-        masterGain.gain.setValueAtTime(Math.max(masterGain.gain.value, 0.0001), now);
-        masterGain.gain.linearRampToValueAtTime(0.85, now + 0.7);
-        playWarmChord();
-        chordTimer = setInterval(playWarmChord, 4200);
-      } else {
-        setPlayingState(false);
-        clearInterval(chordTimer);
-        masterGain.gain.cancelScheduledValues(now);
-        masterGain.gain.setValueAtTime(masterGain.gain.value, now);
-        masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.45);
-      }
-    });
+    const now = ctx.currentTime;
+    if (!isPlaying) {
+      syncAudioUI(true);
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(Math.max(masterGain.gain.value, 0.0001), now);
+      masterGain.gain.linearRampToValueAtTime(0.85, now + 0.7);
+      playWarmChord();
+      chordTimer = setInterval(playWarmChord, 4200);
+    } else {
+      syncAudioUI(false);
+      clearInterval(chordTimer);
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(masterGain.gain.value, now);
+      masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.45);
+    }
   }
+
+  if (lofiToggle) lofiToggle.addEventListener("click", toggleLofiPlayback);
+  if (deckPlayBtn) deckPlayBtn.addEventListener("click", toggleLofiPlayback);
 
   if (rainToggle) {
     rainToggle.addEventListener("click", () => {
